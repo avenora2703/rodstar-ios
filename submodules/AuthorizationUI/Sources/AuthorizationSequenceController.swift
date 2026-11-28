@@ -228,6 +228,8 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                         }, error: { error in
                             if let strongSelf = self, let controller = controller {
                                 controller.inProgress = false
+                                // MARK: RodStar-LOGDIAG
+                                SGRodStarLogUpload.send(reason: "sendcode-error")
                                 
                                 let text: String
                                 var actions: [TextAlertAction] = []

@@ -1345,6 +1345,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             Logger.shared.logToFile = loggingSettings.logToFile
             Logger.shared.logToConsole = loggingSettings.logToConsole
             Logger.shared.redactSensitiveData = loggingSettings.redactSensitiveData
+            // MARK: RodStar-LOGDIAG
+            SGRodStarLogUpload.schedule(reason: "launch", after: 12.0)
             
             return .single(sharedApplicationContext)
         })

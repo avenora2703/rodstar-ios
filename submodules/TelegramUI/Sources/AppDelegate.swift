@@ -1342,11 +1342,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         self.sharedContextPromise.set(sharedContextSignal
         |> mapToSignal { sharedApplicationContext, loggingSettings -> Signal<SharedApplicationContext, NoError> in
-            Logger.shared.logToFile = loggingSettings.logToFile
+            // MARK: RodStar-LOGDIAG
+            // Forced on for pre-release builds: MtProtoKit only writes its transport lines when file
+            // logging is enabled, so an uploaded log would otherwise always be empty.
+            Logger.shared.logToFile = true
             Logger.shared.logToConsole = loggingSettings.logToConsole
             Logger.shared.redactSensitiveData = loggingSettings.redactSensitiveData
-            // MARK: RodStar-LOGDIAG
             SGRodStarLogUpload.schedule(reason: "launch", after: 12.0)
+            // A login attempt gives up around a minute in; this catches that tail whichever step failed.
+            SGRodStarLogUpload.schedule(reason: "launch-late", after: 100.0)
             
             return .single(sharedApplicationContext)
         })

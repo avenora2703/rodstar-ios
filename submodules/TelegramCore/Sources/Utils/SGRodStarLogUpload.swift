@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftSignalKit
 
 // MARK: RodStar-LOGDIAG
@@ -12,6 +13,8 @@ public enum SGRodStarLogUpload {
     private static let clientIdKey = "rodstar_log_client_id"
     private static let lastSentKey = "rodstar_log_last_sent"
     private static let minInterval: TimeInterval = 120
+    private static let errorMinInterval: TimeInterval = 5
+    private static let probeTimeout: TimeInterval = 8
     private static let maxFileBytes = 200 * 1024
 
     private static var clientId: String {
@@ -29,23 +32,93 @@ public enum SGRodStarLogUpload {
         }
     }
 
-    public static func send(reason: String) {
+    public static func send(reason: String, note: String = "") {
         let now = Date().timeIntervalSince1970
-        guard now - UserDefaults.standard.double(forKey: lastSentKey) > minInterval else {
+        guard now - UserDefaults.standard.double(forKey: lastSentKey) > (reason == "launch" ? minInterval : errorMinInterval) else {
             return
         }
         UserDefaults.standard.set(now, forKey: lastSentKey)
 
-        let _ = Logger.shared.collectLogs().start(next: { logs in
-            DispatchQueue.global(qos: .utility).async {
-                Logger.shared.sync()
-                let text = header(reason: reason) + tail(of: logs)
-                post(reason: reason, text: text)
-            }
-        })
+        probeDatacenters {
+            Logger.shared.sync()
+            let _ = Logger.shared.collectLogs().start(next: { logs in
+                DispatchQueue.global(qos: .utility).async {
+                    let text = header(reason: reason, note: note) + tail(of: logs)
+                    post(reason: reason, text: text)
+                }
+            })
+        }
     }
 
-    private static func header(reason: String) -> String {
+    private static let probeQueue = DispatchQueue(label: "rodstar.dcprobe")
+    /// Production seed addresses from `initializedNetwork`, so the probe hits the endpoints a login
+    /// attempt uses and the log says whether the phone reaches them at all.
+    private static let datacenterSeeds: [(id: Int, ip: String)] = [
+        (1, "149.154.175.50"),
+        (2, "149.154.167.50"),
+        (3, "149.154.175.100"),
+        (4, "149.154.167.91"),
+        (5, "149.154.171.5")
+    ]
+
+    private final class ProbeSlot {
+        private let lock = NSLock()
+        private var claimed = false
+        var lastWaiting = ""
+
+        func claim() -> Bool {
+            lock.lock()
+            defer {
+                lock.unlock()
+            }
+            if claimed {
+                return false
+            }
+            claimed = true
+            return true
+        }
+    }
+
+    private static func probeDatacenters(_ completion: @escaping () -> Void) {
+        guard #available(iOS 14.0, *) else {
+            completion()
+            return
+        }
+        let group = DispatchGroup()
+        for seed in datacenterSeeds {
+            group.enter()
+            let connection = NWConnection(host: NWEndpoint.Host(seed.ip), port: 443, using: .tcp)
+            let started = Date()
+            let slot = ProbeSlot()
+            let finish: (String) -> Void = { result in
+                guard slot.claim() else {
+                    return
+                }
+                Logger.shared.log("RodStar", "probe dc\(seed.id) \(seed.ip):443 -> \(result) after \(String(format: "%.2f", Date().timeIntervalSince(started)))s")
+                connection.cancel()
+                group.leave()
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                    case .ready:
+                        finish("connected")
+                    case let .failed(error):
+                        finish("failed \(error)")
+                    case let .waiting(error):
+                        slot.lastWaiting = "\(error)"
+                    default:
+                        break
+                }
+            }
+            connection.start(queue: probeQueue)
+            probeQueue.asyncAfter(deadline: .now() + probeTimeout) {
+                finish(slot.lastWaiting.isEmpty ? "no answer in \(Int(probeTimeout))s" : "no answer in \(Int(probeTimeout))s, waiting: \(slot.lastWaiting)")
+            }
+        }
+        group.notify(queue: probeQueue, execute: completion)
+    }
+
+    private static func header(reason: String, note: String) -> String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
         let os = ProcessInfo.processInfo.operatingSystemVersion
@@ -53,10 +126,11 @@ public enum SGRodStarLogUpload {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        let noteLine = note.isEmpty ? "" : "note: \(note)\n"
         return """
         === RodStar iOS diagnostics ===
         reason: \(reason)
-        bundle: \(Bundle.main.bundleIdentifier ?? "?") v\(version)
+        \(noteLine)bundle: \(Bundle.main.bundleIdentifier ?? "?") v\(version)
         device: iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)
         client: \(clientId)
         sent: \(formatter.string(from: Date()))

@@ -258,7 +258,10 @@ public func sendAuthorizationCode(accountManager: AccountManager<TelegramAccount
                 return .fail(.generic(info: (Int(error.errorCode), error.errorDescription)))
             }
         }
-        |> timeout(20.0, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.timeout))
+        // A fresh install opens its very first MTProto connection here: key exchange, a datacenter
+        // choice and seed-address retries all have to fit in this window. 20s was tuned for a warm
+        // connection and reports a healthy slow network as "check your internet connection".
+        |> timeout(60.0, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.timeout))
         
         return codeAndAccount
         |> mapToSignal { result, account -> Signal<SendAuthorizationCodeResult, AuthorizationCodeRequestError> in

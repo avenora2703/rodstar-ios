@@ -1,0 +1,22 @@
+name: Probe macOS runners
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+    paths: [ .github/workflows/runner-probe.yml ]
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [ xcode-27, xcode-27-arm64, macos-latest ]
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "image: ${ImageVersion:-unknown}"
+          sw_vers
+          xcodebuild -version

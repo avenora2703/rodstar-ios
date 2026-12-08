@@ -11,12 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        label: [ xcode-27, xcode-27-arm64, macos-latest ]
+        label: [ macos-latest, macos-26, macos-26-arm64, xcode-27 ]
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.label }}
     timeout-minutes: 5
     steps:
       - run: |
-          echo "image: ${ImageVersion:-unknown}"
-          sw_vers
-          xcodebuild -version
+          XCODES=$(ls /Applications | grep -i '^Xcode' | tr '\n' ' ')
+          echo "::warning::${{ matrix.label }} -> image=${ImageVersion:-?} macos=$(sw_vers -productVersion) active=$(xcodebuild -version | tr '\n' ' ') installed=[${XCODES}]"

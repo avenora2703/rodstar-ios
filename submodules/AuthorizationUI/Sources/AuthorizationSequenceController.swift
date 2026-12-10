@@ -231,7 +231,7 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                                 // MARK: RodStar-LOGDIAG
                                 let engine = strongSelf.account.network.engineKind.rawValue
                                 TelegramCore.Logger.shared.log("RodStar", "sendCode error: \(error), engine: \(engine), numberChars: \(number.count)")
-                                SGRodStarLogUpload.send(reason: "sendcode-error", note: "engine=\(engine) numberChars=\(number.count)")
+                                SGRodStarLogUpload.send(reason: "sendcode-error", note: "engine=\(engine) err=\(error) numberChars=\(number.count)")
                                 
                                 let text: String
                                 var actions: [TextAlertAction] = []

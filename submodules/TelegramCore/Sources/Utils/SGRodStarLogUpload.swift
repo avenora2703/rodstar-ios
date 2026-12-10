@@ -39,11 +39,15 @@ public enum SGRodStarLogUpload {
         }
         UserDefaults.standard.set(now, forKey: lastSentKey)
 
-        probeDatacenters {
+        // Set again right here: `updateLoggingSettings` writes this flag from stored settings whenever
+        // the debug switch moves, and an upload with an empty file section is worthless either way.
+        Logger.shared.logToFile = true
+
+        probeDatacenters { probeText in
             Logger.shared.sync()
             let _ = Logger.shared.collectLogs().start(next: { logs in
                 DispatchQueue.global(qos: .utility).async {
-                    let text = header(reason: reason, note: note) + tail(of: logs)
+                    let text = header(reason: reason, note: note) + "dc probe:\n" + probeText + "\n\n" + tail(of: logs)
                     post(reason: reason, text: text)
                 }
             })
@@ -79,12 +83,34 @@ public enum SGRodStarLogUpload {
         }
     }
 
-    private static func probeDatacenters(_ completion: @escaping () -> Void) {
+    private final class ProbeResults {
+        private let lock = NSLock()
+        private var lines: [String] = []
+
+        func append(_ line: String) {
+            lock.lock()
+            defer {
+                lock.unlock()
+            }
+            lines.append(line)
+        }
+
+        var text: String {
+            lock.lock()
+            defer {
+                lock.unlock()
+            }
+            return lines.isEmpty ? "no result" : lines.joined(separator: "\n")
+        }
+    }
+
+    private static func probeDatacenters(_ completion: @escaping (String) -> Void) {
         guard #available(iOS 14.0, *) else {
-            completion()
+            completion("skipped: needs iOS 14")
             return
         }
         let group = DispatchGroup()
+        let results = ProbeResults()
         for seed in datacenterSeeds {
             group.enter()
             let connection = NWConnection(host: NWEndpoint.Host(seed.ip), port: 443, using: .tcp)
@@ -94,7 +120,9 @@ public enum SGRodStarLogUpload {
                 guard slot.claim() else {
                     return
                 }
-                Logger.shared.log("RodStar", "probe dc\(seed.id) \(seed.ip):443 -> \(result) after \(String(format: "%.2f", Date().timeIntervalSince(started)))s")
+                let line = "dc\(seed.id) \(seed.ip):443 -> \(result) after \(String(format: "%.2f", Date().timeIntervalSince(started)))s"
+                results.append(line)
+                Logger.shared.log("RodStar", "probe \(line)")
                 connection.cancel()
                 group.leave()
             }
@@ -115,7 +143,9 @@ public enum SGRodStarLogUpload {
                 finish(slot.lastWaiting.isEmpty ? "no answer in \(Int(probeTimeout))s" : "no answer in \(Int(probeTimeout))s, waiting: \(slot.lastWaiting)")
             }
         }
-        group.notify(queue: probeQueue, execute: completion)
+        group.notify(queue: probeQueue) {
+            completion(results.text)
+        }
     }
 
     private static func header(reason: String, note: String) -> String {
@@ -127,13 +157,14 @@ public enum SGRodStarLogUpload {
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         let noteLine = note.isEmpty ? "" : "note: \(note)\n"
+        let loggerLine = "logger: toFile=\(Logger.shared.logToFile) toConsole=\(Logger.shared.logToConsole) redact=\(Logger.shared.redactSensitiveData)\n"
         return """
         === RodStar iOS diagnostics ===
         reason: \(reason)
         \(noteLine)bundle: \(Bundle.main.bundleIdentifier ?? "?") v\(version)
         device: iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)
         client: \(clientId)
-        sent: \(formatter.string(from: Date()))
+        \(loggerLine)sent: \(formatter.string(from: Date()))
 
         """
     }
@@ -142,9 +173,12 @@ public enum SGRodStarLogUpload {
         guard !logs.isEmpty else {
             return "No log files found. Enable Log to File, restart the app, then reproduce."
         }
-        var text = ""
+        var text = "log files: \(logs.count)\n"
         for (name, path) in logs.suffix(2) {
+            let attributes = (try? FileManager.default.attributesOfItem(atPath: path)) ?? [:]
+            let diskSize = attributes[.size] as? Int ?? -1
             guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else {
+                text += "------ \(name) (\(diskSize) bytes on disk, unreadable) ------\n"
                 continue
             }
             defer {
@@ -154,7 +188,7 @@ public enum SGRodStarLogUpload {
                 try? handle.seek(toOffset: size - UInt64(maxFileBytes))
             }
             let data = (try? handle.readToEnd()) ?? Data()
-            text += "------ \(name) ------\n"
+            text += "------ \(name) (\(diskSize) bytes on disk, \(data.count) read) ------\n"
             text += String(decoding: data, as: UTF8.self)
             if !text.hasSuffix("\n") {
                 text += "\n"

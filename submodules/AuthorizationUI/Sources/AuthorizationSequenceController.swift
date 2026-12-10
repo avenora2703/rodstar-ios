@@ -231,7 +231,22 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                                 // MARK: RodStar-LOGDIAG
                                 let engine = strongSelf.account.network.engineKind.rawValue
                                 TelegramCore.Logger.shared.log("RodStar", "sendCode error: \(error), engine: \(engine), numberChars: \(number.count)")
-                                SGRodStarLogUpload.send(reason: "sendcode-error", note: "engine=\(engine) err=\(error) numberChars=\(number.count)")
+                                var note = "engine=\(engine) err=\(error) numberChars=\(number.count)"
+                                if case .timeout = error, engine == "rust" {
+                                    // iOS resolves the engine once, at launch, and has no live switch (the switching
+                                    // wrapper is built only on macOS), so a Rust attempt that answered nothing inside
+                                    // the window is recorded and the preference moves to MTProtoKit: the next launch
+                                    // — which is what a stuck login ends with anyway — opens on the other engine
+                                    // without anyone hunting for the debug switch.
+                                    let _ = TelegramCore.updateNetworkEngineSettings(accountManager: strongSelf.sharedContext.accountManager, { settings in
+                                        var settings = settings
+                                        settings.engine = .mtProtoKit
+                                        return settings
+                                    }).start()
+                                    TelegramCore.Logger.shared.log("RodStar", "sendCode timed out on rust: engine preference set to mtProtoKit for the next launch")
+                                    note += " healed=mtProtoKit"
+                                }
+                                SGRodStarLogUpload.send(reason: "sendcode-error", note: note)
                                 
                                 let text: String
                                 var actions: [TextAlertAction] = []

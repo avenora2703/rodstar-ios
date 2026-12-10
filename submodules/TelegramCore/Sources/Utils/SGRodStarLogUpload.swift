@@ -44,6 +44,9 @@ public enum SGRodStarLogUpload {
         Logger.shared.logToFile = true
 
         probeDatacenters { probeText in
+            // A line written through the very path we are about to read back. If the newest file still shows
+            // `0 bytes on disk`, file logging itself is broken; a non-zero size with `0 read` is a reader bug.
+            Logger.shared.log("RodStar", "flush marker for \(reason)")
             Logger.shared.sync()
             let _ = Logger.shared.collectLogs().start(next: { logs in
                 DispatchQueue.global(qos: .utility).async {
